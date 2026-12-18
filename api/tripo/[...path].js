@@ -3,7 +3,7 @@
  * /api/tripo/*  →  https://openapi.tripo3d.com/v3/*
  */
 
-const TRIPO_ORIGIN = 'https://openapi.tripo3d.com'
+const TRIPO_BASE = 'https://openapi.tripo3d.com/v3'
 
 const HOP_BY_HOP = new Set([
   'connection',
@@ -17,6 +17,8 @@ const HOP_BY_HOP = new Set([
   'host',
   'content-length',
   'accept-encoding',
+  // Authorization is forwarded separately, exactly once
+  'authorization',
 ])
 
 function readRawBody(req) {
@@ -50,6 +52,15 @@ function resolveSearch(req) {
   return qIndex >= 0 ? rawUrl.slice(qIndex) : ''
 }
 
+function readAuthorization(req) {
+  const raw =
+    req.headers?.authorization ??
+    req.headers?.Authorization ??
+    req.headers?.['Authorization']
+  if (Array.isArray(raw)) return raw[0] || ''
+  return typeof raw === 'string' ? raw : ''
+}
+
 function buildForwardHeaders(req) {
   const headers = {}
   for (const [key, value] of Object.entries(req.headers || {})) {
@@ -58,13 +69,20 @@ function buildForwardHeaders(req) {
     headers[key] = Array.isArray(value) ? value.join(', ') : value
   }
 
-  // Explicitly keep the two headers Tripo needs
-  if (req.headers.authorization) {
-    headers.Authorization = req.headers.authorization
+  // Forward the client Authorization header unchanged (keep "Bearer ")
+  const authorization = readAuthorization(req)
+  if (authorization) {
+    headers.Authorization = authorization
   }
+
   if (req.headers['content-type']) {
     headers['Content-Type'] = req.headers['content-type']
   }
+
+  const hasBearer = /^Bearer\s+\S+/.test(authorization)
+  console.log('[tripo-proxy] Authorization present:', Boolean(authorization))
+  console.log('[tripo-proxy] Authorization keeps Bearer prefix:', hasBearer)
+  console.log('[tripo-proxy] Authorization length:', authorization.length)
 
   return headers
 }
@@ -82,7 +100,7 @@ export default async function handler(req, res) {
     return
   }
 
-  const targetUrl = `${TRIPO_ORIGIN}/v3/${path}${resolveSearch(req)}`
+  const targetUrl = `${TRIPO_BASE}/${path}${resolveSearch(req)}`
   const method = req.method || 'GET'
   const headers = buildForwardHeaders(req)
 
