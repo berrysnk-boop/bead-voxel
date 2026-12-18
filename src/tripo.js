@@ -1,11 +1,10 @@
 /**
  * Tripo3D API helpers (China region / v3).
- * Temporary: call Tripo through the public CORS proxy because
- * Vercel Rewrite returns 502 on file upload.
- * /api/tripo/files → https://corsproxy.io/?https://openapi.tripo3d.com/v3/files
+ * Temporary: call Tripo through the public CORS proxy.
+ * /api/tripo/files → https://api.allorigins.win/raw?url=https://openapi.tripo3d.com/v3/files
  */
 
-const API_BASE = 'https://corsproxy.io/?https://openapi.tripo3d.com/v3'
+const API_BASE = 'https://api.allorigins.win/raw?url=https://openapi.tripo3d.com/v3'
 const DEFAULT_MODEL = 'v3.1-20260211'
 
 function sanitizeApiKey(raw) {
