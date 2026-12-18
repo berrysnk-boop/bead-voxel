@@ -17,7 +17,6 @@ const HOP_BY_HOP = new Set([
   'host',
   'content-length',
   'accept-encoding',
-  // Authorization is forwarded separately, exactly once
   'authorization',
 ])
 
@@ -33,7 +32,7 @@ function readRawBody(req) {
 }
 
 function resolvePath(req) {
-  const queryPath = req.query?.path
+  const queryPath = req.query && req.query.path
   if (Array.isArray(queryPath) && queryPath.length) {
     return queryPath.join('/')
   }
@@ -53,30 +52,29 @@ function resolveSearch(req) {
 }
 
 function readAuthorization(req) {
-  const raw =
-    req.headers?.authorization ??
-    req.headers?.Authorization ??
-    req.headers?.['Authorization']
+  const headers = req.headers || {}
+  const raw = headers.authorization || headers.Authorization
   if (Array.isArray(raw)) return raw[0] || ''
   return typeof raw === 'string' ? raw : ''
 }
 
 function buildForwardHeaders(req) {
   const headers = {}
-  for (const [key, value] of Object.entries(req.headers || {})) {
+  const incoming = req.headers || {}
+
+  for (const [key, value] of Object.entries(incoming)) {
     if (value == null) continue
     if (HOP_BY_HOP.has(key.toLowerCase())) continue
     headers[key] = Array.isArray(value) ? value.join(', ') : value
   }
 
-  // Forward the client Authorization header unchanged (keep "Bearer ")
   const authorization = readAuthorization(req)
   if (authorization) {
     headers.Authorization = authorization
   }
 
-  if (req.headers['content-type']) {
-    headers['Content-Type'] = req.headers['content-type']
+  if (incoming['content-type']) {
+    headers['Content-Type'] = incoming['content-type']
   }
 
   const hasBearer = /^Bearer\s+\S+/.test(authorization)
@@ -87,16 +85,30 @@ function buildForwardHeaders(req) {
   return headers
 }
 
-export default async function handler(req, res) {
+function sendJson(res, status, payload) {
+  if (typeof res.status === 'function' && typeof res.json === 'function') {
+    res.status(status).json(payload)
+    return
+  }
+  res.statusCode = status
+  res.setHeader('Content-Type', 'application/json; charset=utf-8')
+  res.end(JSON.stringify(payload))
+}
+
+module.exports = async (req, res) => {
   if (req.method === 'OPTIONS') {
     res.setHeader('Allow', 'GET,POST,PUT,PATCH,DELETE,HEAD,OPTIONS')
-    res.status(204).end()
+    if (typeof res.status === 'function') res.status(204).end()
+    else {
+      res.statusCode = 204
+      res.end()
+    }
     return
   }
 
   const path = resolvePath(req)
   if (!path) {
-    res.status(400).json({ code: -1, message: '缺少 Tripo API 路径' })
+    sendJson(res, 400, { code: -1, message: '缺少 Tripo API 路径' })
     return
   }
 
@@ -111,7 +123,6 @@ export default async function handler(req, res) {
   }
 
   if (method !== 'GET' && method !== 'HEAD') {
-    // Read original bytes so multipart/form-data boundaries stay intact
     init.body = await readRawBody(req)
   }
 
@@ -119,14 +130,15 @@ export default async function handler(req, res) {
   try {
     upstream = await fetch(targetUrl, init)
   } catch (err) {
-    res.status(502).json({
+    sendJson(res, 502, {
       code: -1,
-      message: `代理无法连接 Tripo：${err?.message || String(err)}`,
+      message: `代理无法连接 Tripo：${(err && err.message) || String(err)}`,
     })
     return
   }
 
-  res.status(upstream.status)
+  if (typeof res.status === 'function') res.status(upstream.status)
+  else res.statusCode = upstream.status
 
   upstream.headers.forEach((value, key) => {
     if (!HOP_BY_HOP.has(key.toLowerCase())) {
