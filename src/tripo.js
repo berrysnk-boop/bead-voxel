@@ -1,11 +1,11 @@
 /**
  * Tripo3D API helpers (China region / v3).
- * Browser always calls same-origin `/api/tripo/*`:
- * - Local: Vite proxy (vite.config.js) → https://openapi.tripo3d.com/v3
- * - Vercel: vercel.json rewrite → https://openapi.tripo3d.com/v3
+ * Temporary: call Tripo through the public CORS proxy because
+ * Vercel Rewrite returns 502 on file upload.
+ * /api/tripo/files → https://corsproxy.io/?https://openapi.tripo3d.com/v3/files
  */
 
-const API_BASE = '/api/tripo'
+const API_BASE = 'https://corsproxy.io/?https://openapi.tripo3d.com/v3'
 const DEFAULT_MODEL = 'v3.1-20260211'
 
 function sanitizeApiKey(raw) {
