@@ -1,8 +1,10 @@
 /**
- * Vercel Serverless Function: proxy Tripo China API.
- * Browser  /api/tripo/*  →  https://openapi.tripo3d.com/v3/*
+ * Vercel Serverless Function
+ * /api/tripo/*  →  https://openapi.tripo3d.com/v3/*
  *
- * Uses the Web Standard Request API so multipart uploads stay as raw bytes.
+ * - Forwards HTTP method and headers (including Authorization)
+ * - Maps catch-all path params onto the Tripo URL
+ * - Returns Tripo's status, headers, and body unchanged
  */
 
 export const config = {
@@ -12,59 +14,79 @@ export const config = {
 
 const TRIPO_ORIGIN = 'https://openapi.tripo3d.com'
 
+const HOP_BY_HOP = new Set([
+  'connection',
+  'keep-alive',
+  'proxy-authenticate',
+  'proxy-authorization',
+  'te',
+  'trailers',
+  'transfer-encoding',
+  'upgrade',
+  'host',
+  'content-length',
+  'accept-encoding',
+])
+
 function jsonError(status, message) {
   return new Response(JSON.stringify({ code: -1, message }), {
     status,
-    headers: {
-      'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': 'no-store',
-    },
+    headers: { 'Content-Type': 'application/json; charset=utf-8' },
   })
 }
 
-function subPathFromRequest(request) {
+/** Resolve [...path] from the request URL, e.g. files / generation/image-to-model / tasks/:id */
+function resolveTripoPath(request) {
   const url = new URL(request.url)
   let path = url.pathname.replace(/^\/api\/tripo\/?/, '')
   if (path.endsWith('/')) path = path.slice(0, -1)
   return { path, search: url.search }
 }
 
+function forwardRequestHeaders(request) {
+  const headers = new Headers()
+  request.headers.forEach((value, key) => {
+    if (!HOP_BY_HOP.has(key.toLowerCase())) {
+      headers.set(key, value)
+    }
+  })
+  // Ensure Authorization is present even if a runtime lowercases oddly
+  const auth = request.headers.get('authorization')
+  if (auth) headers.set('Authorization', auth)
+  return headers
+}
+
+function forwardResponseHeaders(upstream) {
+  const headers = new Headers()
+  upstream.headers.forEach((value, key) => {
+    if (!HOP_BY_HOP.has(key.toLowerCase())) {
+      headers.set(key, value)
+    }
+  })
+  return headers
+}
+
 async function proxy(request) {
   if (request.method === 'OPTIONS') {
     return new Response(null, {
       status: 204,
-      headers: {
-        Allow: 'GET,POST,PUT,PATCH,DELETE,OPTIONS',
-        'Cache-Control': 'no-store',
-      },
+      headers: { Allow: 'GET,POST,PUT,PATCH,DELETE,HEAD,OPTIONS' },
     })
   }
 
-  const { path, search } = subPathFromRequest(request)
+  const { path, search } = resolveTripoPath(request)
   if (!path) {
     return jsonError(400, '缺少 Tripo API 路径')
   }
 
   const targetUrl = `${TRIPO_ORIGIN}/v3/${path}${search}`
-
-  const headers = new Headers()
-  const auth = request.headers.get('authorization')
-  if (auth) headers.set('Authorization', auth)
-
-  const contentType = request.headers.get('content-type')
-  if (contentType) headers.set('Content-Type', contentType)
-
-  const accept = request.headers.get('accept')
-  headers.set('Accept', accept || 'application/json')
-
   const init = {
     method: request.method,
-    headers,
-    redirect: 'follow',
+    headers: forwardRequestHeaders(request),
+    redirect: 'manual',
   }
 
   if (request.method !== 'GET' && request.method !== 'HEAD') {
-    // Keep original bytes (JSON or multipart/form-data with boundary)
     init.body = Buffer.from(await request.arrayBuffer())
   }
 
@@ -78,16 +100,11 @@ async function proxy(request) {
     )
   }
 
-  const outHeaders = new Headers()
-  const upstreamType = upstream.headers.get('content-type')
-  if (upstreamType) outHeaders.set('Content-Type', upstreamType)
-  outHeaders.set('Cache-Control', 'no-store')
-
   const body = await upstream.arrayBuffer()
   return new Response(body, {
     status: upstream.status,
     statusText: upstream.statusText,
-    headers: outHeaders,
+    headers: forwardResponseHeaders(upstream),
   })
 }
 
@@ -100,4 +117,5 @@ export const POST = proxy
 export const PUT = proxy
 export const PATCH = proxy
 export const DELETE = proxy
+export const HEAD = proxy
 export const OPTIONS = proxy
