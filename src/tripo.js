@@ -2,7 +2,7 @@
  * Tripo3D API helpers (China region / v3).
  * Browser always calls same-origin `/api/tripo/*`:
  * - Local: Vite proxy (vite.config.js) → https://openapi.tripo3d.com/v3
- * - Vercel: vercel.json rewrite → https://openapi.tripo3d.com/v3
+ * - Vercel: Serverless Function api/tripo/[...path].js → https://openapi.tripo3d.com/v3
  */
 
 const API_BASE = '/api/tripo'
@@ -32,7 +32,7 @@ async function readJson(response) {
   } catch {
     const hint = text.slice(0, 80).replace(/\s+/g, ' ')
     throw new Error(
-      `Tripo 代理返回了非 JSON（HTTP ${response.status}）。请确认已部署根目录 vercel.json。片段：${hint || '(空)'}`,
+      `Tripo 代理返回了非 JSON（HTTP ${response.status}）。请确认已部署 api/tripo 代理函数。片段：${hint || '(空)'}`,
     )
   }
   if (!response.ok) {
